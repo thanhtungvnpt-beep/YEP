@@ -1,0 +1,6 @@
+{
+  "name": "CRAZY RACE PRO",
+  "description": "The Ultimate Lucky Championship — Cuộc đua xe hoạt hình 3D 50 tay đua và hệ thống bốc thăm trúng thưởng trực tiếp.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
