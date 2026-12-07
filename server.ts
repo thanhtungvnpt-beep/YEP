@@ -22,7 +22,7 @@ import {
   recordGameSession,
   withTransaction,
 } from './server/store.ts';
-import type { GameSession, Participant, Prize, RacerConfig, UserRole } from './src/types/index.ts';
+import type { GameSession, Participant, Prize, RacerConfig, RacePrizeWinner, UserRole } from './src/types/index.ts';
 import { ANIMAL_PRESETS, KART_PALETTE, VEHICLE_TYPES } from './src/utils/racerPresets.ts';
 
 const PORT = 3000;
@@ -396,7 +396,7 @@ async function startServer() {
 
   // Bulk import participants from CSV/Excel-exported rows
   app.post('/api/participants/import', requireRoles('ADMIN'), async (req: AuthenticatedRequest, res) => {
-    const { rows, replaceExisting } = req.body ?? {};
+    const { rows, replaceExisting, autoAssignToRacers } = req.body ?? {};
     if (!Array.isArray(rows) || rows.length === 0) {
       res.status(400).json({ error: 'Danh sách import trống.' });
       return;
@@ -439,6 +439,34 @@ async function startServer() {
         inserted++;
       }
 
+      if (autoAssignToRacers) {
+        const activeParticipants = db.participants.filter((p) => p.active);
+        for (const p of db.participants) {
+          p.racerId = null;
+          p.characterName = null;
+        }
+        db.racers = db.racers.map((racer, idx) => {
+          const p = activeParticipants[idx] || null;
+          const preset = ANIMAL_PRESETS[idx % ANIMAL_PRESETS.length];
+          const vehicle = VEHICLE_TYPES[idx % VEHICLE_TYPES.length];
+          const palette = KART_PALETTE[idx % KART_PALETTE.length];
+          if (p) {
+            p.racerId = racer.racerId;
+            p.characterName = `${preset.viLabel} (${preset.animal})`;
+          }
+          return {
+            ...racer,
+            participantId: p ? p.id : null,
+            participantName: p ? p.fullName : `Tay đua Máy #${idx + 1}`,
+            department: p ? p.department : 'Khách mời',
+            animal: racer.animal || preset.animal,
+            vehicle: racer.vehicle || vehicle,
+            primaryColor: racer.primaryColor || palette.primary,
+            accentColor: racer.accentColor || palette.accent,
+          };
+        });
+      }
+
       appendAuditLog(
         db,
         req.user!.role,
@@ -450,6 +478,133 @@ async function startServer() {
       );
 
       return { inserted, skippedDuplicates, total: db.participants.length };
+    });
+
+    res.json(summary);
+  });
+
+  // Bulk import racers directly by (racerId, fullName) list
+  app.post('/api/racers/import', requireRoles('ADMIN'), async (req: AuthenticatedRequest, res) => {
+    const { rows, replaceAll = true } = req.body ?? {};
+    if (!Array.isArray(rows) || rows.length === 0) {
+      res.status(400).json({ error: 'Danh sách tay đua import trống.' });
+      return;
+    }
+
+    const cleanRows: { racerId: string; fullName: string; department: string }[] = [];
+    const seenIds = new Set<string>();
+    for (const raw of rows) {
+      const id = String(raw?.racerId || '').trim().slice(0, 16);
+      const name = String(raw?.fullName || '').trim().slice(0, 80);
+      const dept = String(raw?.department || 'Chung').trim().slice(0, 60);
+      if (!id || !name) continue;
+      if (seenIds.has(id.toLowerCase())) continue;
+      seenIds.add(id.toLowerCase());
+      cleanRows.push({ racerId: id, fullName: name, department: dept });
+      if (cleanRows.length >= 50) break;
+    }
+
+    if (cleanRows.length === 0) {
+      res.status(400).json({ error: 'Không có dòng nào có đủ Số ID và Tên tay đua hợp lệ.' });
+      return;
+    }
+
+    const summary = await withTransaction((db) => {
+      const now = new Date().toISOString();
+      const existingRacerById = new Map(
+        db.racers.map((r) => [r.racerId.toLowerCase(), r])
+      );
+
+      if (replaceAll) {
+        const nextRacers: RacerConfig[] = [];
+        const nextParticipants: Participant[] = [];
+
+        cleanRows.forEach((row, idx) => {
+          const prevRacer = existingRacerById.get(row.racerId.toLowerCase()) || db.racers[idx];
+          const preset = ANIMAL_PRESETS[idx % ANIMAL_PRESETS.length];
+          const vehicle = prevRacer?.vehicle || VEHICLE_TYPES[idx % VEHICLE_TYPES.length];
+          const palette = KART_PALETTE[idx % KART_PALETTE.length];
+          const animal = prevRacer?.animal || preset.animal;
+          const displayName = prevRacer?.displayName || preset.viLabel;
+          const partId = `part-imp-${idx + 1}-${crypto.randomBytes(2).toString('hex')}`;
+
+          nextParticipants.push({
+            id: partId,
+            employeeId: row.racerId,
+            fullName: row.fullName,
+            department: row.department,
+            vendorOrFactory: 'Danh sách nhập trực tiếp',
+            racerId: row.racerId,
+            characterName: `${displayName} (${animal})`,
+            active: true,
+            eligibleForLottery: true,
+            createdAt: now,
+          });
+
+          nextRacers.push({
+            racerId: row.racerId,
+            participantId: partId,
+            participantName: row.fullName,
+            department: row.department,
+            displayName,
+            animal,
+            vehicle,
+            primaryColor: prevRacer?.primaryColor || palette.primary,
+            accentColor: prevRacer?.accentColor || palette.accent,
+            avatarBg: preset.furColor,
+          });
+        });
+
+        db.racers = nextRacers;
+        db.participants = nextParticipants;
+        db.gameConfig.racerCount = Math.min(50, Math.max(2, nextRacers.length));
+      } else {
+        // Merge/update starting from slot 0 or matching IDs
+        cleanRows.forEach((row, idx) => {
+          const match = db.racers.find((r) => r.racerId.toLowerCase() === row.racerId.toLowerCase()) || db.racers[idx];
+          if (!match) return;
+          match.racerId = row.racerId;
+          match.participantName = row.fullName;
+          match.department = row.department;
+
+          let p = db.participants.find((pt) => pt.employeeId.toLowerCase() === row.racerId.toLowerCase());
+          if (!p) {
+            p = {
+              id: `part-imp-${Date.now()}-${idx}`,
+              employeeId: row.racerId,
+              fullName: row.fullName,
+              department: row.department,
+              vendorOrFactory: 'Danh sách nhập trực tiếp',
+              racerId: row.racerId,
+              characterName: match.displayName,
+              active: true,
+              eligibleForLottery: true,
+              createdAt: now,
+            };
+            db.participants.push(p);
+          } else {
+            p.fullName = row.fullName;
+            p.department = row.department;
+            p.racerId = row.racerId;
+          }
+          match.participantId = p.id;
+        });
+      }
+
+      appendAuditLog(
+        db,
+        req.user!.role,
+        req.user!.displayName,
+        'RACERS_IMPORTED',
+        'RACER',
+        'batch',
+        `Nhập danh sách ${cleanRows.length} tay đua (Tên & Số ID).`
+      );
+
+      return {
+        imported: cleanRows.length,
+        racerCount: db.gameConfig.racerCount,
+      };
     });
 
     res.json(summary);
@@ -574,9 +729,10 @@ async function startServer() {
         imageUrl: body.imageUrl ? String(body.imageUrl) : undefined,
         quantity: Math.max(1, Number(body.quantity || 1)),
         winnersCount: 0,
-        conditionText: String(body.conditionText || 'Tất cả nhân viên tham gia'),
+        conditionText: String(body.conditionText || 'Đua chọn Top về đích · Không thi đấu vòng sau'),
         departmentFilter: String(body.departmentFilter || 'ALL'),
         drawOrder: Number(body.drawOrder || db.prizes.length + 1),
+        raceLaps: Math.min(10, Math.max(1, Number(body.raceLaps || 1))),
         allowMultipleWins: Boolean(body.allowMultipleWins),
       };
       db.prizes.push(prize);
@@ -587,7 +743,7 @@ async function startServer() {
         'PRIZE_CREATED',
         'PRIZE',
         prize.id,
-        `Tạo giải thưởng: ${prize.name} (SL: ${prize.quantity})`
+        `Tạo giải thưởng: ${prize.name} (SL: ${prize.quantity}, Thứ tự vòng: ${prize.drawOrder}, ${prize.raceLaps} vòng đua)`
       );
       return prize;
     });
@@ -608,8 +764,18 @@ async function startServer() {
         }
         if (body.conditionText !== undefined) prize.conditionText = String(body.conditionText);
         if (body.departmentFilter !== undefined) prize.departmentFilter = String(body.departmentFilter);
-        if (body.drawOrder !== undefined) prize.drawOrder = Number(body.drawOrder);
+        if (body.drawOrder !== undefined) prize.drawOrder = Math.max(1, Number(body.drawOrder));
+        if (body.raceLaps !== undefined) prize.raceLaps = Math.min(10, Math.max(1, Number(body.raceLaps)));
         if (body.allowMultipleWins !== undefined) prize.allowMultipleWins = Boolean(body.allowMultipleWins);
+        appendAuditLog(
+          db,
+          req.user!.role,
+          req.user!.displayName,
+          'PRIZE_UPDATED',
+          'PRIZE',
+          prize.id,
+          `Cập nhật giải "${prize.name}" (Top ${prize.quantity}, Vòng #${prize.drawOrder}, ${prize.raceLaps ?? 1} vòng chạy)`
+        );
         return prize;
       });
       res.json(updated);
@@ -627,12 +793,205 @@ async function startServer() {
         if (prize.winnersCount > 0) {
           throw new Error('Không thể xóa giải thưởng đã có kết quả bốc thăm chính thức.');
         }
+        if ((db.raceAwardedWinners || []).some((w) => w.prizeId === id)) {
+          throw new Error('Giải thưởng này đã có người trúng trong cuộc đua. Hãy Reset kết quả giải đua trước khi xóa.');
+        }
         db.prizes = db.prizes.filter((p) => p.id !== id);
       });
       res.json({ ok: true });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
     }
+  });
+
+  // Apply standard multi-round prize tournament preset (KK:4 -> Ba:3 -> Nhì:2 -> Nhất:1)
+  app.post('/api/prizes/apply-tournament-preset', requireRoles('ADMIN'), async (req: AuthenticatedRequest, res) => {
+    const customPrizes = Array.isArray(req.body?.prizes) ? req.body.prizes : null;
+    const presetList: Prize[] = customPrizes && customPrizes.length > 0
+      ? customPrizes.map((p: Partial<Prize>, idx: number) => ({
+          id: `prz-t-${Date.now()}-${idx}-${crypto.randomBytes(2).toString('hex')}`,
+          name: String(p.name || `Giải #${idx + 1}`).trim(),
+          tier: (p.tier || 'CONSOLATION') as Prize['tier'],
+          quantity: Math.max(1, Number(p.quantity || 1)),
+          winnersCount: 0,
+          conditionText: String(p.conditionText || 'Đua chọn Top về đích · Không thi đấu vòng sau'),
+          departmentFilter: 'ALL',
+          drawOrder: Number(p.drawOrder || idx + 1),
+          raceLaps: Math.min(10, Math.max(1, Number(p.raceLaps || 1))),
+          allowMultipleWins: false,
+        }))
+      : [
+          {
+            id: 'prz-consolation',
+            name: 'Giải Khuyến Khích',
+            tier: 'CONSOLATION',
+            quantity: 4,
+            winnersCount: 0,
+            conditionText: 'Vòng 1 · Lấy Top 4 về đích đầu tiên · Loại khỏi vòng sau',
+            departmentFilter: 'ALL',
+            drawOrder: 1,
+            raceLaps: 1,
+            allowMultipleWins: false,
+          },
+          {
+            id: 'prz-third',
+            name: 'Giải Ba',
+            tier: 'THIRD',
+            quantity: 3,
+            winnersCount: 0,
+            conditionText: 'Vòng 2 · Lấy Top 3 về đích đầu tiên · Loại khỏi vòng sau',
+            departmentFilter: 'ALL',
+            drawOrder: 2,
+            raceLaps: 1,
+            allowMultipleWins: false,
+          },
+          {
+            id: 'prz-second',
+            name: 'Giải Nhì',
+            tier: 'SECOND',
+            quantity: 2,
+            winnersCount: 0,
+            conditionText: 'Vòng 3 · Lấy Top 2 về đích đầu tiên · Loại khỏi vòng sau',
+            departmentFilter: 'ALL',
+            drawOrder: 3,
+            raceLaps: 1,
+            allowMultipleWins: false,
+          },
+          {
+            id: 'prz-first',
+            name: 'Giải Nhất',
+            tier: 'FIRST',
+            quantity: 1,
+            winnersCount: 0,
+            conditionText: 'Vòng 4 (Chung Kết) · Lấy Top 1 Vô Địch',
+            departmentFilter: 'ALL',
+            drawOrder: 4,
+            raceLaps: 1,
+            allowMultipleWins: false,
+          },
+        ];
+
+    const updated = await withTransaction((db) => {
+      db.prizes = presetList;
+      db.raceAwardedWinners = [];
+      appendAuditLog(
+        db,
+        req.user!.role,
+        req.user!.displayName,
+        'PRIZE_TOURNAMENT_PRESET_APPLIED',
+        'PRIZE',
+        'preset',
+        `Thiết lập cơ cấu ${presetList.length} vòng giải thưởng: ${presetList
+          .map((p) => `${p.name} (${p.quantity})`)
+          .join(' → ')}.`
+      );
+      return db.prizes;
+    });
+
+    res.json({ prizes: updated });
+  });
+
+  // Record winners for a completed prize race round (automatically excludes prior winners)
+  app.post('/api/race-prizes/record-round', requireRoles('ADMIN', 'OPERATOR'), async (req: AuthenticatedRequest, res) => {
+    const { prizeId, standings, elapsedMs } = req.body ?? {};
+    if (!prizeId || !Array.isArray(standings) || standings.length === 0) {
+      res.status(400).json({ error: 'Thiếu dữ liệu giải thưởng hoặc bảng xếp hạng chặng đua.' });
+      return;
+    }
+
+    try {
+      const outcome = await withTransaction((db) => {
+        if (!Array.isArray(db.raceAwardedWinners)) db.raceAwardedWinners = [];
+        const prize = db.prizes.find((p) => p.id === prizeId);
+        if (!prize) throw new Error('Không tìm thấy giải thưởng được chọn.');
+
+        const existingForPrize = db.raceAwardedWinners.filter((w) => w.prizeId === prizeId);
+        const remainingSlots = prize.quantity - existingForPrize.length;
+        if (remainingSlots <= 0) {
+          throw new Error(`Giải "${prize.name}" đã trao đủ ${prize.quantity} suất.`);
+        }
+
+        const alreadyWonRacerIds = new Set(db.raceAwardedWinners.map((w) => w.racerId));
+        const alreadyWonParticipantIds = new Set(
+          db.raceAwardedWinners.map((w) => w.participantId).filter((v): v is string => Boolean(v))
+        );
+
+        const eligibleStandings = standings.filter((s) => {
+          const racerCfg = db.racers.find((r) => r.racerId === s.racerId);
+          const partId = s.participantId ?? racerCfg?.participantId ?? null;
+          if (!prize.allowMultipleWins) {
+            if (alreadyWonRacerIds.has(String(s.racerId))) return false;
+            if (partId && alreadyWonParticipantIds.has(partId)) return false;
+          }
+          return true;
+        });
+
+        const selected = eligibleStandings.slice(0, remainingSlots);
+        if (selected.length === 0) {
+          throw new Error('Không còn tay đua hợp lệ nào chưa đạt giải để trao.');
+        }
+
+        const now = new Date().toISOString();
+        const newlyRecorded: RacePrizeWinner[] = selected.map((s, idx) => {
+          const racerCfg = db.racers.find((r) => r.racerId === s.racerId);
+          const winner: RacePrizeWinner = {
+            id: `rwin-${Date.now()}-${idx}-${crypto.randomBytes(2).toString('hex')}`,
+            prizeId: prize.id,
+            prizeName: prize.name,
+            prizeTier: prize.tier,
+            roundOrder: prize.drawOrder,
+            rankInRound: existingForPrize.length + idx + 1,
+            racerId: String(s.racerId),
+            participantId: s.participantId ?? racerCfg?.participantId ?? null,
+            participantName: String(s.participantName || racerCfg?.participantName || s.racerId),
+            department: String(s.department || racerCfg?.department || 'Chung'),
+            displayName: String(s.displayName || racerCfg?.displayName || s.racerId),
+            finishTimeMs: Number(s.finishTimeMs ?? elapsedMs ?? 0),
+            awardedAt: now,
+          };
+          db.raceAwardedWinners.push(winner);
+          return winner;
+        });
+
+        appendAuditLog(
+          db,
+          req.user!.role,
+          req.user!.displayName,
+          'RACE_PRIZE_ROUND_RECORDED',
+          'PRIZE',
+          prize.id,
+          `Trao ${newlyRecorded.length} suất "${prize.name}" qua đường đua 3D: ${newlyRecorded
+            .map((w) => `#${w.rankInRound} ${w.racerId} (${w.participantName})`)
+            .join(', ')}. Đã loại khỏi vòng sau.`
+        );
+
+        return {
+          recorded: newlyRecorded,
+          raceAwardedWinners: db.raceAwardedWinners,
+        };
+      });
+
+      res.json(outcome);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // Reset race prize winners to restart the tournament from Round 1
+  app.post('/api/race-prizes/reset', requireRoles('ADMIN', 'OPERATOR'), async (req: AuthenticatedRequest, res) => {
+    await withTransaction((db) => {
+      db.raceAwardedWinners = [];
+      appendAuditLog(
+        db,
+        req.user!.role,
+        req.user!.displayName,
+        'RACE_PRIZES_RESET',
+        'PRIZE',
+        'all',
+        'Đã reset toàn bộ danh sách đạt giải qua đường đua để bắt đầu giải đấu mới.'
+      );
+    });
+    res.json({ ok: true });
   });
 
   // Official Secure Lottery Endpoints (ADMIN or OPERATOR)

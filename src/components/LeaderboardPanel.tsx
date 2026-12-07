@@ -8,6 +8,8 @@ interface LeaderboardPanelProps {
   totalRacers: number;
   selectedFollowId: string | null;
   onSelectRacerToFollow: (racerId: string | null) => void;
+  topPrizeCount?: number | null;
+  prizeLabel?: string | null;
 }
 
 export const LeaderboardPanel: React.FC<LeaderboardPanelProps> = ({
@@ -15,6 +17,8 @@ export const LeaderboardPanel: React.FC<LeaderboardPanelProps> = ({
   totalRacers,
   selectedFollowId,
   onSelectRacerToFollow,
+  topPrizeCount = null,
+  prizeLabel = null,
 }) => {
   const [showAll, setShowAll] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -65,7 +69,17 @@ export const LeaderboardPanel: React.FC<LeaderboardPanelProps> = ({
         </div>
       </div>
 
-      {/* Optional search when viewing all 50 */}
+      {/* Active Prize Qualification Banner */}
+      {topPrizeCount && topPrizeCount > 0 && prizeLabel && (
+        <div className="px-3 py-1.5 bg-amber-500/15 border-b border-amber-400/35 flex items-center justify-between gap-2 text-[11px] shrink-0">
+          <span className="font-bold text-amber-200 truncate">{prizeLabel}</span>
+          <span className="font-display font-bold text-emerald-300 whitespace-nowrap shrink-0 tabular-nums">
+            Lấy Top {topPrizeCount}
+          </span>
+        </div>
+      )}
+
+      {/* Optional search when viewing all */}
       {showAll && (
         <div className="px-3 py-2 border-b border-sky-400/20 bg-[#08102d] shrink-0">
           <div className="relative">
@@ -95,6 +109,7 @@ export const LeaderboardPanel: React.FC<LeaderboardPanelProps> = ({
           const isTop1 = racer.rank === 1;
           const isTop2 = racer.rank === 2;
           const isTop3 = racer.rank === 3;
+          const isInPrizeZone = topPrizeCount !== null && racer.rank <= topPrizeCount;
           const isFollowed = selectedFollowId === racer.racerId;
 
           let rowBg = 'bg-[#0c1742]/75 hover:bg-[#13225c]/90 border-sky-400/15';
@@ -108,6 +123,9 @@ export const LeaderboardPanel: React.FC<LeaderboardPanelProps> = ({
           } else if (isTop3) {
             rowBg = 'bg-gradient-to-r from-orange-500/20 via-amber-700/10 to-transparent border-orange-400/50';
             rankColor = 'text-orange-300';
+          } else if (isInPrizeZone) {
+            rowBg = 'bg-gradient-to-r from-emerald-500/18 via-emerald-600/10 to-transparent border-emerald-400/45';
+            rankColor = 'text-emerald-300';
           }
 
           return (
@@ -120,6 +138,8 @@ export const LeaderboardPanel: React.FC<LeaderboardPanelProps> = ({
               title={`Nhấn để camera theo dõi ${racer.racerId} - ${racer.participantName}`}
               className={`w-full text-left grid grid-cols-[34px_1fr_54px_86px] items-center px-2 py-1.5 rounded-xl border transition-colors cursor-pointer ${rowBg} ${
                 isFollowed ? 'ring-2 ring-cyan-400' : ''
+              } ${
+                topPrizeCount && racer.rank === topPrizeCount ? 'border-b-2 border-b-emerald-400' : ''
               }`}
             >
               {/* Rank # */}

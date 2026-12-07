@@ -120,6 +120,7 @@ export function getPublicBootstrap(db: PersistedDatabase): AppBootstrapData {
     prizes: db.prizes,
     lotteryDraws: db.lotteryDraws,
     lotteryResults: db.lotteryResults,
+    raceAwardedWinners: db.raceAwardedWinners || [],
     auditLogs: db.auditLogs,
     gameSessions: db.gameSessions,
   };

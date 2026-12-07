@@ -6,6 +6,8 @@ export interface MysteryCrate {
   mesh: THREE.Group;
   splineT: number;
   laneOffset: number;
+  baseY: number;
+  isSuper: boolean;
   respawnAt: number;
   active: boolean;
 }
@@ -39,24 +41,29 @@ export class PowerUpEngine {
     this.buildLightningPool();
   }
 
-  private createQuestionTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  private createQuestionTexture(maxAnisotropy: number, goldTheme = false): THREE.CanvasTexture {
     const canvas = document.createElement('canvas');
     canvas.width = 128;
     canvas.height = 128;
     const ctx = canvas.getContext('2d')!;
     const grad = ctx.createLinearGradient(0, 0, 128, 128);
-    grad.addColorStop(0, '#6366f1');
-    grad.addColorStop(1, '#a855f7');
+    if (goldTheme) {
+      grad.addColorStop(0, '#f59e0b');
+      grad.addColorStop(1, '#ef4444');
+    } else {
+      grad.addColorStop(0, '#6366f1');
+      grad.addColorStop(1, '#a855f7');
+    }
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 128, 128);
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 8;
-    ctx.strokeRect(4, 4, 120, 120);
+    ctx.strokeStyle = goldTheme ? '#fef08a' : '#38bdf8';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(5, 5, 118, 118);
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 78px sans-serif';
+    ctx.font = 'bold 80px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('?', 64, 68);
+    ctx.fillText(goldTheme ? '★' : '?', 64, 68);
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -66,37 +73,85 @@ export class PowerUpEngine {
   }
 
   private buildMysteryCrates(maxAnisotropy: number) {
-    const boxGeo = new THREE.BoxGeometry(1.5, 1.5, 1.5);
-    const crateMat = new THREE.MeshStandardMaterial({
-      map: this.createQuestionTexture(maxAnisotropy),
-      emissive: '#4f46e5',
-      emissiveIntensity: 0.45,
-      roughness: 0.2,
-      metalness: 0.2,
-    });
-    this.sharedGeos.push(boxGeo);
-    this.sharedMats.push(crateMat);
+    const boxGeo = new THREE.BoxGeometry(1.55, 1.55, 1.55);
+    const superBoxGeo = new THREE.BoxGeometry(1.8, 1.8, 1.8);
 
-    const crateSpots: [number, number][] = [
-      [0.10, -3], [0.10, 3],
-      [0.32, -4], [0.32, 4],
-      [0.58, 0], [0.58, -5],
-      [0.78, -3.5], [0.78, 3.5],
-      [0.88, 0], [0.88, 4.5],
+    const crateMat = new THREE.MeshStandardMaterial({
+      map: this.createQuestionTexture(maxAnisotropy, false),
+      emissive: '#4f46e5',
+      emissiveIntensity: 0.55,
+      roughness: 0.18,
+      metalness: 0.25,
+    });
+    const superCrateMat = new THREE.MeshStandardMaterial({
+      map: this.createQuestionTexture(maxAnisotropy, true),
+      emissive: '#d97706',
+      emissiveIntensity: 0.65,
+      roughness: 0.15,
+      metalness: 0.35,
+    });
+
+    this.sharedGeos.push(boxGeo, superBoxGeo);
+    this.sharedMats.push(crateMat, superCrateMat);
+
+    // 32 mystery & super crates arranged in Mario-Kart-style rows across all 4 zones
+    const crateSpots: { t: number; lane: number; super?: boolean }[] = [
+      // 1. JUNGLE ZONE (early scramble)
+      { t: 0.07, lane: -4.2 },
+      { t: 0.07, lane: 0 },
+      { t: 0.07, lane: 4.2 },
+      { t: 0.14, lane: -2.8 },
+      { t: 0.14, lane: 2.8, super: true },
+      { t: 0.21, lane: -4.8 },
+      { t: 0.21, lane: 0 },
+      { t: 0.21, lane: 4.8 },
+
+      // 2. CRAZY BRIDGE (tight neon bridge chaos)
+      { t: 0.29, lane: -3.8 },
+      { t: 0.29, lane: 3.8 },
+      { t: 0.36, lane: -4.5 },
+      { t: 0.36, lane: 0, super: true },
+      { t: 0.36, lane: 4.5 },
+      { t: 0.44, lane: -2.4 },
+      { t: 0.44, lane: 2.4 },
+
+      // 3. TURBO ZONE (high-speed stadium battle)
+      { t: 0.52, lane: -4.5 },
+      { t: 0.52, lane: 0 },
+      { t: 0.52, lane: 4.5 },
+      { t: 0.60, lane: -3.0, super: true },
+      { t: 0.60, lane: 3.0 },
+      { t: 0.68, lane: -4.8 },
+      { t: 0.68, lane: 0, super: true },
+      { t: 0.68, lane: 4.8 },
+
+      // 4. FINAL CHAOS ZONE (intense photo-finish upsets)
+      { t: 0.76, lane: -4.0 },
+      { t: 0.76, lane: 0 },
+      { t: 0.76, lane: 4.0 },
+      { t: 0.84, lane: -3.2, super: true },
+      { t: 0.84, lane: 3.2 },
+      { t: 0.91, lane: -4.5 },
+      { t: 0.91, lane: -1.5, super: true },
+      { t: 0.91, lane: 1.5, super: true },
+      { t: 0.91, lane: 4.5 },
     ];
 
-    crateSpots.forEach(([t, lane]) => {
+    crateSpots.forEach(({ t, lane, super: isSuper = false }) => {
       const g = new THREE.Group();
-      const box = new THREE.Mesh(boxGeo, crateMat);
+      const box = new THREE.Mesh(isSuper ? superBoxGeo : boxGeo, isSuper ? superCrateMat : crateMat);
       g.add(box);
       const { position } = this.track.sampleTrack(t, lane);
-      g.position.set(position.x, position.y + 1.4, position.z);
+      const baseY = position.y + 1.45;
+      g.position.set(position.x, baseY, position.z);
       this.group.add(g);
 
       this.crates.push({
         mesh: g,
         splineT: t,
         laneOffset: lane,
+        baseY,
+        isSuper,
         respawnAt: 0,
         active: true,
       });
@@ -109,15 +164,15 @@ export class PowerUpEngine {
     const tornadoMat = new THREE.MeshStandardMaterial({
       color: '#bae6fd',
       emissive: '#38bdf8',
-      emissiveIntensity: 0.5,
+      emissiveIntensity: 0.55,
       transparent: true,
-      opacity: 0.58,
+      opacity: 0.62,
       roughness: 0.2,
     });
     this.sharedGeos.push(ringGeo);
     this.sharedMats.push(tornadoMat);
 
-    const spots = [0.42, 0.82];
+    const spots = [0.39, 0.64, 0.82];
     spots.forEach((t, idx) => {
       const g = new THREE.Group();
       for (let i = 0; i < 6; i++) {
@@ -127,15 +182,16 @@ export class PowerUpEngine {
         ring.position.y = 0.6 + i * 1.15;
         g.add(ring);
       }
-      const { position } = this.track.sampleTrack(t, idx === 0 ? -2 : 2);
+      const lane = idx % 2 === 0 ? -2.5 : 2.5;
+      const { position } = this.track.sampleTrack(t, lane);
       g.position.copy(position);
       this.group.add(g);
 
       this.tornados.push({
         mesh: g,
         splineT: t,
-        laneOffset: idx === 0 ? -2 : 2,
-        direction: idx === 0 ? 1 : -1,
+        laneOffset: lane,
+        direction: idx % 2 === 0 ? 1 : -1,
       });
     });
   }
@@ -153,7 +209,7 @@ export class PowerUpEngine {
     this.sharedGeos.push(ringGeo, boltGeo);
     this.sharedMats.push(elecMat);
 
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 10; i++) {
       const g = new THREE.Group();
       const ring = new THREE.Mesh(ringGeo, elecMat);
       ring.position.y = 0.12;
@@ -183,13 +239,14 @@ export class PowerUpEngine {
         c.mesh.visible = true;
       }
       if (c.active) {
-        c.mesh.rotation.y += dt * 2.2;
-        c.mesh.position.y += Math.sin(elapsed * 4 + c.splineT * 15) * 0.006;
+        c.mesh.rotation.y += dt * (c.isSuper ? 3.2 : 2.3);
+        c.mesh.rotation.x = Math.sin(elapsed * 2.5 + c.splineT * 10) * 0.18;
+        c.mesh.position.y = c.baseY + Math.sin(elapsed * 4.2 + c.splineT * 18) * 0.28;
       }
     }
 
     for (const tor of this.tornados) {
-      tor.laneOffset += tor.direction * dt * 2.8;
+      tor.laneOffset += tor.direction * dt * 3.1;
       if (tor.laneOffset > 5.5) {
         tor.laneOffset = 5.5;
         tor.direction = -1;
@@ -218,14 +275,21 @@ export class PowerUpEngine {
       if (!c.active) continue;
       const dx = c.mesh.position.x - racerPos.x;
       const dz = c.mesh.position.z - racerPos.z;
-      if (dx * dx + dz * dz < 3.4) {
+      if (dx * dx + dz * dz < 4.5) {
         c.active = false;
         c.mesh.visible = false;
-        c.respawnAt = nowMs + 5500;
+        c.respawnAt = nowMs + 2400;
         const roll = Math.random();
-        if (roll < 0.28) return 'NITRO';
-        if (roll < 0.52) return 'BANANA';
-        if (roll < 0.72) return 'ROCKET';
+        if (c.isSuper) {
+          // Golden ★ Super Crates favor high-drama rockets, lightning, and nitro
+          if (roll < 0.36) return 'ROCKET';
+          if (roll < 0.68) return 'NITRO';
+          if (roll < 0.88) return 'LIGHTNING';
+          return 'SHIELD';
+        }
+        if (roll < 0.26) return 'NITRO';
+        if (roll < 0.50) return 'BANANA';
+        if (roll < 0.74) return 'ROCKET';
         if (roll < 0.88) return 'SHIELD';
         return 'LIGHTNING';
       }

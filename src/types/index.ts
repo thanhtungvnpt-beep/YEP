@@ -143,7 +143,24 @@ export interface Prize {
   conditionText: string;
   departmentFilter: string; // 'ALL' or department name
   drawOrder: number;
+  raceLaps?: number;
   allowMultipleWins: boolean;
+}
+
+export interface RacePrizeWinner {
+  id: string;
+  prizeId: string;
+  prizeName: string;
+  prizeTier: Prize['tier'];
+  roundOrder: number;
+  rankInRound: number;
+  racerId: string;
+  participantId: string | null;
+  participantName: string;
+  department: string;
+  displayName: string;
+  finishTimeMs: number;
+  awardedAt: string;
 }
 
 export type LotteryDrawStatus = 'READY' | 'LOCKED' | 'COMPLETED';
@@ -196,6 +213,10 @@ export interface GameSession {
   laps: number;
   racerCount: number;
   status: 'RUNNING' | 'COMPLETED';
+  prizeId?: string;
+  prizeName?: string;
+  roundOrder?: number;
+  topWinnersCount?: number;
   podium: {
     rank: number;
     racerId: string;
@@ -222,6 +243,7 @@ export interface AppBootstrapData {
   prizes: Prize[];
   lotteryDraws: LotteryDraw[];
   lotteryResults: LotteryResult[];
+  raceAwardedWinners: RacePrizeWinner[];
   auditLogs: AuditLog[];
   gameSessions: GameSession[];
 }

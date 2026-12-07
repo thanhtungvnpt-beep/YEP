@@ -167,10 +167,10 @@ export class RaceEngine {
     this.scene.add(this.track.group);
 
     this.meshFactory = new RacerMeshFactory(maxAniso);
-    this.bananaAttack = new BananaAttack(24);
+    this.bananaAttack = new BananaAttack(36);
     this.scene.add(this.bananaAttack.group);
 
-    this.rocketAttack = new RocketAttack(12);
+    this.rocketAttack = new RocketAttack(18);
     this.scene.add(this.rocketAttack.group);
 
     this.powerUpEngine = new PowerUpEngine(this.track, maxAniso);
@@ -260,12 +260,25 @@ export class RaceEngine {
   }
 
   public updateConfig(racers: RacerConfig[], config: GameConfig) {
-    const countChanged = racers.length !== this.racerConfigs.length || config.racerCount !== this.gameConfig.racerCount;
+    const countChanged =
+      racers.length !== this.racerConfigs.length ||
+      config.racerCount !== this.gameConfig.racerCount ||
+      config.laps !== this.gameConfig.laps;
+    const rosterChanged =
+      countChanged ||
+      racers.some(
+        (r, i) =>
+          r.racerId !== this.racerConfigs[i]?.racerId ||
+          r.participantName !== this.racerConfigs[i]?.participantName ||
+          r.animal !== this.racerConfigs[i]?.animal ||
+          r.vehicle !== this.racerConfigs[i]?.vehicle ||
+          r.primaryColor !== this.racerConfigs[i]?.primaryColor
+      );
     this.racerConfigs = racers;
     this.gameConfig = config;
     this.audio.setEnabled(config.soundEnabled);
     this.applyQualitySettings(config.graphicsQuality);
-    if (countChanged && this.phase === 'INTRO') {
+    if (rosterChanged && this.phase === 'INTRO') {
       this.rebuildRacers(racers, config.racerCount);
     }
   }
@@ -343,8 +356,9 @@ export class RaceEngine {
     this.countdownTimer = 3.2;
     this.lastCountdownSpoken = 4;
     this.isPaused = false;
-    this.track.updateJumbotron('CHUẨN BỊ XUẤT PHÁT!', '50 TAY ĐUA SẴN SÀNG', '#38bdf8');
-    this.emitTicker('SYSTEM', '🚦', 'Các tay đua vào vị trí xuất phát! Đếm ngược bắt đầu!');
+    const count = this.racers.length;
+    this.track.updateJumbotron('CHUẨN BỊ XUẤT PHÁT!', `${count} TAY ĐUA SẴN SÀNG`, '#38bdf8');
+    this.emitTicker('SYSTEM', '🚦', `${count} tay đua vào vị trí xuất phát! Đếm ngược bắt đầu!`);
     this.emitSnapshot(true);
   }
 
@@ -352,9 +366,10 @@ export class RaceEngine {
     this.resetToGrid();
     this.phase = 'LIVE_RACE';
     this.isPaused = false;
+    const count = this.racers.length;
     this.audio.playCountdownBeep(true);
     this.track.updateJumbotron('GO! CUỘC ĐUA BẮT ĐẦU!', 'CRAZY RACE PRO LIVE', '#facc15');
-    this.emitTicker('SYSTEM', '🏁', 'XUẤT PHÁT! 50 tay đua bứt tốc vào Jungle Zone!');
+    this.emitTicker('SYSTEM', '🏁', `XUẤT PHÁT! ${count} tay đua bứt tốc vào Jungle Zone!`);
     this.emitSnapshot(true);
   }
 
@@ -369,7 +384,7 @@ export class RaceEngine {
     this.collisionEngine.reset();
     this.rankingEngine.reset();
     this.rebuildRacers(this.racerConfigs, this.gameConfig.racerCount);
-    this.track.updateJumbotron('CRAZY RACE PRO', '50 TAY ĐUA TRANH TÀI!', '#facc15');
+    this.track.updateJumbotron('CRAZY RACE PRO', `${this.racers.length} TAY ĐUA TRANH TÀI!`, '#facc15');
     this.emitSnapshot(true);
   }
 
@@ -502,7 +517,7 @@ export class RaceEngine {
       if (this.countdownTimer <= 0) {
         this.phase = 'LIVE_RACE';
         this.audio.playCountdownBeep(true);
-        this.track.updateJumbotron('GO! BỨT TỐC!', '50 TAY ĐUA KHAI MẠC', '#22c55e');
+        this.track.updateJumbotron('GO! BỨT TỐC!', `${this.racers.length} TAY ĐUA KHAI MẠC`, '#22c55e');
         this.emitTicker('SYSTEM', '🏁', '3 - 2 - 1 - GO! Cuộc đua chính thức bắt đầu!');
         this.emitSnapshot(true);
       }
@@ -741,9 +756,13 @@ export class RaceEngine {
       this.emitSnapshot(false);
     }
 
-    // End race once top 15 finish or all racers finish (and lock remaining positions cleanly)
+    // End race once top group finishes cleanly (supports both 50-racer heats and small remaining rosters)
     const leaderFinished = this.racers.some((r) => r.finished);
-    if (finishedCount >= Math.min(12, this.racers.length) || (leaderFinished && this.raceElapsedMs > 12000 && finishedCount >= 5)) {
+    const minNeededToFinish = Math.min(5, this.racers.length);
+    if (
+      finishedCount >= Math.min(12, this.racers.length) ||
+      (leaderFinished && this.raceElapsedMs > 8000 && finishedCount >= minNeededToFinish)
+    ) {
       this.finishRace();
     }
   }

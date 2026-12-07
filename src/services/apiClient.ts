@@ -9,6 +9,7 @@ import type {
   Participant,
   Prize,
   RacerConfig,
+  RacePrizeWinner,
   UserRole,
 } from '../types';
 
@@ -104,11 +105,21 @@ export const apiClient = {
 
   importParticipants: (
     rows: { employeeId: string; fullName: string; department: string; vendorOrFactory: string; eligibleForLottery?: boolean }[],
-    replaceExisting: boolean
+    replaceExisting: boolean,
+    autoAssignToRacers = false
   ) =>
     request<{ inserted: number; skippedDuplicates: number; total: number }>('/api/participants/import', {
       method: 'POST',
-      body: JSON.stringify({ rows, replaceExisting }),
+      body: JSON.stringify({ rows, replaceExisting, autoAssignToRacers }),
+    }),
+
+  importRacers: (
+    rows: { racerId: string; fullName: string; department?: string }[],
+    replaceAll = true
+  ) =>
+    request<{ imported: number; racerCount: number }>('/api/racers/import', {
+      method: 'POST',
+      body: JSON.stringify({ rows, replaceAll }),
     }),
 
   autoAssignRacers: () =>
@@ -162,6 +173,37 @@ export const apiClient = {
       method: 'POST',
       body: JSON.stringify(session),
     }),
+
+  applyTournamentPreset: (prizes?: Partial<Prize>[]) =>
+    request<{ prizes: Prize[] }>('/api/prizes/apply-tournament-preset', {
+      method: 'POST',
+      body: JSON.stringify({ prizes }),
+    }),
+
+  recordRacePrizeRound: (
+    prizeId: string,
+    standings: {
+      racerId: string;
+      participantId?: string | null;
+      participantName: string;
+      department?: string;
+      displayName: string;
+      finishTimeMs: number | null;
+    }[],
+    elapsedMs: number
+  ) =>
+    request<{ recorded: RacePrizeWinner[]; raceAwardedWinners: RacePrizeWinner[] }>(
+      '/api/race-prizes/record-round',
+      {
+        method: 'POST',
+        body: JSON.stringify({ prizeId, standings, elapsedMs }),
+      }
+    ),
+
+  resetRacePrizeWinners: () =>
+    request<{ ok: boolean }>('/api/race-prizes/reset', {
+      method: 'POST',
+    }),
 };
 
 export function parseCsvOrTsv(rawText: string) {
@@ -199,5 +241,57 @@ export function parseCsvOrTsv(rawText: string) {
       eligibleForLottery: cols[4] ? !/false|0|không/i.test(cols[4]) : true,
     });
   });
+  return rows;
+}
+
+export function parseRacerIdNameList(rawText: string) {
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return [];
+
+  const rows: { racerId: string; fullName: string; department: string }[] = [];
+
+  lines.forEach((line, index) => {
+    let cols: string[];
+    if (line.includes('\t')) {
+      cols = line.split('\t');
+    } else if (line.includes(',')) {
+      cols = line.split(',');
+    } else if (line.includes(';')) {
+      cols = line.split(';');
+    } else if (line.includes('|')) {
+      cols = line.split('|');
+    } else if (/\s+-\s+/.test(line)) {
+      cols = line.split(/\s+-\s+/);
+    } else {
+      // Split first whitespace token as ID, remainder as name
+      const firstSpace = line.search(/\s+/);
+      if (firstSpace > 0) {
+        cols = [line.slice(0, firstSpace), line.slice(firstSpace + 1)];
+      } else {
+        cols = [line];
+      }
+    }
+
+    const cleaned = cols.map((c) => c.replace(/^"|"$/g, '').trim()).filter(Boolean);
+    if (cleaned.length < 2) return;
+
+    if (
+      index === 0 &&
+      /^(id|số id|mã|racer|stt|code)/i.test(cleaned[0]) &&
+      /(tên|name|họ|tay đua)/i.test(cleaned[1])
+    ) {
+      return;
+    }
+
+    rows.push({
+      racerId: cleaned[0],
+      fullName: cleaned[1],
+      department: cleaned[2] || 'Chung',
+    });
+  });
+
   return rows;
 }

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   Award,
@@ -9,6 +9,8 @@ import {
   Gift,
   Lock,
   Plus,
+  RotateCcw,
+  Save,
   Search,
   Settings,
   Shield,
@@ -27,7 +29,7 @@ import type {
   Prize,
   RacerConfig,
 } from '../../types';
-import { apiClient, parseCsvOrTsv } from '../../services/apiClient';
+import { apiClient, parseCsvOrTsv, parseRacerIdNameList } from '../../services/apiClient';
 import { AnimalAvatar } from '../../components/AnimalAvatar';
 import {
   ANIMAL_PRESETS,
@@ -75,6 +77,14 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
   // Game config form
   const [configDraft, setConfigDraft] = useState<GameConfig>(data.gameConfig);
 
+  useEffect(() => {
+    setEventDraft(data.event);
+  }, [data.event]);
+
+  useEffect(() => {
+    setConfigDraft(data.gameConfig);
+  }, [data.gameConfig]);
+
   // Participants state
   const [partSearch, setPartSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState('ALL');
@@ -84,13 +94,30 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
   const [newFactory, setNewFactory] = useState('Trụ sở Chính');
   const [csvInput, setCsvInput] = useState('');
   const [replaceOnImport, setReplaceOnImport] = useState(false);
+  const [autoAssignAfterImport, setAutoAssignAfterImport] = useState(true);
 
-  // Prize create form
+  // Quick Racers (ID & Name) import state
+  const [racerImportText, setRacerImportText] = useState('');
+  const [racerReplaceAll, setRacerReplaceAll] = useState(true);
+
+  // Prize create & inline edit form
   const [newPrizeName, setNewPrizeName] = useState('');
   const [newPrizeTier, setNewPrizeTier] = useState<Prize['tier']>('CONSOLATION');
-  const [newPrizeQty, setNewPrizeQty] = useState(1);
-  const [newPrizeCond, setNewPrizeCond] = useState('Tất cả nhân viên tham gia');
+  const [newPrizeQty, setNewPrizeQty] = useState(4);
+  const [newPrizeOrder, setNewPrizeOrder] = useState(1);
+  const [newPrizeLaps, setNewPrizeLaps] = useState(1);
+  const [newPrizeCond, setNewPrizeCond] = useState('Đua chọn Top về đích · Không thi đấu vòng sau');
   const [newPrizeAllowMulti, setNewPrizeAllowMulti] = useState(false);
+  const [prizeDrafts, setPrizeDrafts] = useState<Record<string, Prize>>({});
+
+  useEffect(() => {
+    const map: Record<string, Prize> = {};
+    for (const p of data.prizes) {
+      map[p.id] = { ...p, raceLaps: p.raceLaps ?? 1 };
+    }
+    setPrizeDrafts(map);
+    setNewPrizeOrder(data.prizes.length + 1);
+  }, [data.prizes]);
 
   // Operator passcode update
   const [opPasscode, setOpPasscode] = useState('');
@@ -162,6 +189,11 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
     { id: 'AUDIT', label: '10. Nhật ký hệ thống', icon: <Shield className="w-4 h-4" /> },
   ];
 
+  const parsedRacerImport = useMemo(
+    () => parseRacerIdNameList(racerImportText),
+    [racerImportText]
+  );
+
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -172,6 +204,37 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
       }
     };
     reader.readAsText(file, 'utf-8');
+  };
+
+  const handleRacerFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setRacerImportText(reader.result);
+      }
+    };
+    reader.readAsText(file, 'utf-8');
+    e.target.value = '';
+  };
+
+  const downloadRacerTemplateCsv = () => {
+    const sample = [
+      'ID,HoTen,PhongBan',
+      'R001,Nguyễn Minh Anh,Kỹ thuật',
+      'R002,Trần Thu Hương,Kinh doanh',
+      'R003,Lê Quốc Bảo,Sản xuất',
+      'R004,Phạm Thảo Vy,Nhân sự',
+      'R005,Hoàng Gia Huy,Vận hành',
+    ].join('\n');
+    const blob = new Blob(['\uFEFF' + sample], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'mau-danh-sach-tay-dua.csv';
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const exportResultsCsv = () => {
@@ -492,14 +555,24 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                 className="w-full p-2.5 rounded-lg bg-slate-900 border border-sky-400/25 text-xs text-white font-mono"
               />
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={replaceOnImport}
-                    onChange={(e) => setReplaceOnImport(e.target.checked)}
-                  />
-                  <span>Thay thế toàn bộ danh sách hiện tại khi import</span>
-                </label>
+                <div className="flex flex-wrap items-center gap-4">
+                  <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={replaceOnImport}
+                      onChange={(e) => setReplaceOnImport(e.target.checked)}
+                    />
+                    <span>Thay thế toàn bộ danh sách hiện tại khi import</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-xs text-amber-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={autoAssignAfterImport}
+                      onChange={(e) => setAutoAssignAfterImport(e.target.checked)}
+                    />
+                    <span>Tự động gán thẳng vào đường đua 3D</span>
+                  </label>
+                </div>
                 <button
                   type="button"
                   disabled={!isAdmin || busy || !csvInput.trim()}
@@ -510,12 +583,21 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                       return;
                     }
                     runAction(async () => {
-                      const res = await apiClient.importParticipants(parsed, replaceOnImport);
+                      const res = await apiClient.importParticipants(
+                        parsed,
+                        replaceOnImport,
+                        autoAssignAfterImport
+                      );
                       setCsvInput('');
-                      notify('ok', `Import thành công ${res.inserted} người (bỏ qua ${res.skippedDuplicates} mã trùng).`);
+                      notify(
+                        'ok',
+                        `Import thành công ${res.inserted} người (bỏ qua ${res.skippedDuplicates} mã trùng)${
+                          autoAssignAfterImport ? ' và đã cập nhật lên đường đua 3D.' : '.'
+                        }`
+                      );
                     });
                   }}
-                  className="px-4 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-45 text-slate-950 font-bold text-xs cursor-pointer"
+                  className="px-4 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-45 text-slate-950 font-bold text-xs cursor-pointer whitespace-nowrap"
                 >
                   Import danh sách
                 </button>
@@ -606,10 +688,89 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                     'Đã tự động gán 50 nhân viên vào 50 tay đua!'
                   )
                 }
-                className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-slate-950 font-bold text-xs cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-slate-950 font-bold text-xs cursor-pointer whitespace-nowrap"
               >
                 Tự động gán 50 nhân viên
               </button>
+            </div>
+
+            {/* Bulk import Racer ID + Name list */}
+            <div className="rounded-2xl bg-[#0e1942] border border-sky-400/35 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-sm font-bold text-amber-300">
+                    Nhập nhanh Danh sách Tay đua (Số ID & Tên)
+                  </div>
+                  <div className="text-xs text-slate-300 mt-0.5">
+                    Dán trực tiếp từ Excel/Google Sheets hoặc nhập mỗi dòng một tay đua theo dạng{' '}
+                    <span className="font-mono-num text-sky-300">ID, Tên</span> hoặc{' '}
+                    <span className="font-mono-num text-sky-300">ID - Tên</span> (tối đa 50 tay đua).
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={downloadRacerTemplateCsv}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-sky-200 cursor-pointer whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Tải file mẫu CSV</span>
+                  </button>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white cursor-pointer whitespace-nowrap">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Tải lên CSV / TXT</span>
+                    <input
+                      type="file"
+                      accept=".csv,.tsv,.txt"
+                      onChange={handleRacerFileUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <textarea
+                rows={4}
+                value={racerImportText}
+                onChange={(e) => setRacerImportText(e.target.value)}
+                placeholder={'R001, Nguyễn Minh Anh\nR002, Trần Thu Hương\n103 - Lê Quốc Bảo\n104\tPhạm Thảo Vy'}
+                className="w-full p-2.5 rounded-lg bg-slate-900 border border-sky-400/25 text-xs text-white font-mono"
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-4">
+                  <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={racerReplaceAll}
+                      onChange={(e) => setRacerReplaceAll(e.target.checked)}
+                    />
+                    <span>Thay thế toàn bộ danh sách tay đua hiện tại (tối đa 50)</span>
+                  </label>
+                  <span className="text-xs font-semibold text-sky-300 tabular-nums">
+                    Đã nhận diện: {Math.min(parsedRacerImport.length, 50)} / {parsedRacerImport.length} tay đua hợp lệ
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!isAdmin || busy || parsedRacerImport.length === 0}
+                  onClick={() => {
+                    const batch = parsedRacerImport.slice(0, 50);
+                    runAction(async () => {
+                      const res = await apiClient.importRacers(batch, racerReplaceAll);
+                      setRacerImportText('');
+                      notify(
+                        'ok',
+                        `Đã cập nhật ${res.imported} tay đua lên đường đua 3D (tổng số tay đua đua: ${res.racerCount}).`
+                      );
+                    });
+                  }}
+                  className="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-45 text-slate-950 font-bold text-xs cursor-pointer whitespace-nowrap"
+                >
+                  Cập nhật lên đường đua 3D
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -896,19 +1057,87 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
           </div>
         )}
 
-        {/* 7. PRIZES */}
+        {/* 7. PRIZES & RACE TOURNAMENT ROUNDS */}
         {activeTab === 'PRIZES' && (
           <div className="space-y-4">
-            <h2 className="font-display font-bold text-xl text-white">Quản lý Giải thưởng</h2>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display font-bold text-xl text-white">
+                  Cơ cấu Giải thưởng & Vòng Đua 3D
+                </h2>
+                <p className="text-xs text-slate-300 mt-0.5">
+                  Mỗi giải chạy một chặng đua theo thứ tự vòng (1 → 2 → 3 → ...). Top người về đích đầu tiên trúng giải và tự động bị loại khỏi các vòng sau.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!isAdmin || busy}
+                  onClick={() =>
+                    runAction(
+                      () => apiClient.applyTournamentPreset().then(() => undefined),
+                      'Đã áp dụng cơ cấu chuẩn: Khuyến Khích (4) → Giải Ba (3) → Giải Nhì (2) → Giải Nhất (1)!'
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-slate-950 font-bold text-xs cursor-pointer whitespace-nowrap"
+                >
+                  <Trophy className="w-3.5 h-3.5" />
+                  <span>Cơ cấu mẫu (KK 4 · Ba 3 · Nhì 2 · Nhất 1)</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!isOperatorOrAdmin || busy || (data.raceAwardedWinners?.length ?? 0) === 0}
+                  onClick={() =>
+                    runAction(
+                      () => apiClient.resetRacePrizeWinners().then(() => undefined),
+                      'Đã reset kết quả các vòng giải đua. Tất cả tay đua có thể thi đấu lại từ Vòng 1!'
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/50 disabled:opacity-40 text-rose-200 font-bold text-xs cursor-pointer whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset kết quả giải đua ({data.raceAwardedWinners?.length ?? 0})</span>
+                </button>
+              </div>
+            </div>
 
-            <div className="rounded-2xl bg-[#0e1942] border border-sky-400/25 p-4 grid grid-cols-1 sm:grid-cols-5 gap-2.5 items-end text-xs">
+            {/* Tournament sequence summary */}
+            {data.prizes.length > 0 && (
+              <div className="rounded-2xl bg-[#091234] border border-sky-400/30 p-3.5 flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-bold text-sky-300 uppercase mr-1">Lộ trình vòng đua:</span>
+                {[...data.prizes]
+                  .sort((a, b) => a.drawOrder - b.drawOrder)
+                  .map((p, idx, arr) => {
+                    const wonCount = (data.raceAwardedWinners || []).filter((w) => w.prizeId === p.id).length;
+                    const done = wonCount >= p.quantity;
+                    return (
+                      <React.Fragment key={p.id}>
+                        <span
+                          className={`px-2.5 py-1 rounded-lg font-semibold border tabular-nums ${
+                            done
+                              ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                              : 'bg-slate-900 border-sky-400/30 text-amber-200'
+                          }`}
+                        >
+                          Vòng {p.drawOrder}: {p.name} (Top {p.quantity} · {p.raceLaps ?? 1} vòng)
+                          {done ? ' ✓' : ''}
+                        </span>
+                        {idx < arr.length - 1 && <span className="text-slate-500">→</span>}
+                      </React.Fragment>
+                    );
+                  })}
+              </div>
+            )}
+
+            {/* Add new prize */}
+            <div className="rounded-2xl bg-[#0e1942] border border-sky-400/25 p-4 grid grid-cols-1 sm:grid-cols-6 gap-2.5 items-end text-xs">
               <div className="sm:col-span-2">
                 <label className="block text-slate-300 mb-1">Tên giải thưởng</label>
                 <input
                   type="text"
                   value={newPrizeName}
                   onChange={(e) => setNewPrizeName(e.target.value)}
-                  placeholder="VD: Giải May Mắn — AirPods 4"
+                  placeholder="VD: Giải Khuyến Khích"
                   className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-sky-400/30 text-white"
                 />
               </div>
@@ -927,7 +1156,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block text-slate-300 mb-1">Số lượng</label>
+                <label className="block text-slate-300 mb-1">Số người trúng (Top)</label>
                 <input
                   type="number"
                   min={1}
@@ -937,31 +1166,34 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                   className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-sky-400/30 text-white font-mono-num"
                 />
               </div>
-              <button
-                type="button"
-                disabled={!isAdmin || busy || !newPrizeName.trim()}
-                onClick={() =>
-                  runAction(async () => {
-                    await apiClient.createPrize({
-                      name: newPrizeName,
-                      tier: newPrizeTier,
-                      quantity: newPrizeQty,
-                      conditionText: newPrizeCond,
-                      allowMultipleWins: newPrizeAllowMulti,
-                    });
-                    setNewPrizeName('');
-                  }, 'Đã thêm giải thưởng mới.')
-                }
-                className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-slate-950 font-bold h-[32px] cursor-pointer"
-              >
-                + Thêm giải
-              </button>
+              <div>
+                <label className="block text-slate-300 mb-1">Thứ tự vòng</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={newPrizeOrder}
+                  onChange={(e) => setNewPrizeOrder(Number(e.target.value))}
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-sky-400/30 text-white font-mono-num"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-300 mb-1">Số vòng chạy</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={newPrizeLaps}
+                  onChange={(e) => setNewPrizeLaps(Number(e.target.value))}
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-sky-400/30 text-white font-mono-num"
+                />
+              </div>
               <div className="sm:col-span-3">
                 <input
                   type="text"
                   value={newPrizeCond}
                   onChange={(e) => setNewPrizeCond(e.target.value)}
-                  placeholder="Điều kiện nhận giải..."
+                  placeholder="Ghi chú / Điều kiện nhận giải..."
                   className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-sky-400/25 text-white"
                 />
               </div>
@@ -971,43 +1203,192 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                   checked={newPrizeAllowMulti}
                   onChange={(e) => setNewPrizeAllowMulti(e.target.checked)}
                 />
-                <span>Cho phép người đã trúng tiếp tục trúng giải này</span>
+                <span>Cho phép người đã trúng tiếp tục thi vòng sau</span>
               </label>
+              <button
+                type="button"
+                disabled={!isAdmin || busy || !newPrizeName.trim()}
+                onClick={() =>
+                  runAction(async () => {
+                    await apiClient.createPrize({
+                      name: newPrizeName,
+                      tier: newPrizeTier,
+                      quantity: newPrizeQty,
+                      drawOrder: newPrizeOrder,
+                      raceLaps: newPrizeLaps,
+                      conditionText: newPrizeCond,
+                      allowMultipleWins: newPrizeAllowMulti,
+                    });
+                    setNewPrizeName('');
+                  }, 'Đã thêm giải thưởng mới vào cơ cấu.')
+                }
+                className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-slate-950 font-bold h-[32px] cursor-pointer whitespace-nowrap"
+              >
+                + Thêm giải
+              </button>
             </div>
 
-            <div className="space-y-2.5">
-              {data.prizes.map((p) => (
-                <div
-                  key={p.id}
-                  className="rounded-xl bg-[#0e1942] border border-sky-400/25 p-4 flex flex-wrap items-center justify-between gap-3"
-                >
-                  <div>
-                    <div className="font-bold text-sm text-white">{p.name}</div>
-                    <div className="text-xs text-slate-400 mt-0.5">
-                      {p.conditionText} · {p.allowMultipleWins ? 'Cho phép trúng nhiều giải' : 'Loại người đã trúng'}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <span className="font-mono-num text-xs font-bold text-amber-300 bg-slate-900 px-3 py-1.5 rounded-lg border border-sky-400/20">
-                      Đã trao: {p.winnersCount} / {p.quantity}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={!isAdmin || busy || p.winnersCount > 0}
-                      onClick={() =>
-                        runAction(
-                          () => apiClient.deletePrize(p.id).then(() => undefined),
-                          'Đã xóa giải thưởng.'
-                        )
-                      }
-                      className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-950/60 disabled:opacity-30 cursor-pointer"
-                      title={p.winnersCount > 0 ? 'Không thể xóa giải đã trao' : 'Xóa giải'}
+            {/* Editable prize cards sorted by drawOrder */}
+            <div className="space-y-3">
+              {[...data.prizes]
+                .sort((a, b) => a.drawOrder - b.drawOrder)
+                .map((p) => {
+                  const draft = prizeDrafts[p.id] ?? p;
+                  const raceWinners = (data.raceAwardedWinners || []).filter((w) => w.prizeId === p.id);
+                  return (
+                    <div
+                      key={p.id}
+                      className="rounded-xl bg-[#0e1942] border border-sky-400/25 p-4 space-y-3 text-xs"
                     >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              ))}
+                      <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+                        <div className="md:col-span-4">
+                          <label className="block text-[11px] text-slate-400 mb-1">Tên giải thưởng</label>
+                          <input
+                            type="text"
+                            disabled={!isAdmin || busy}
+                            value={draft.name}
+                            onChange={(e) =>
+                              setPrizeDrafts({
+                                ...prizeDrafts,
+                                [p.id]: { ...draft, name: e.target.value },
+                              })
+                            }
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-sky-400/30 text-white font-semibold"
+                          />
+                        </div>
+                        <div className="md:col-span-2">
+                          <label className="block text-[11px] text-slate-400 mb-1">Hạng giải</label>
+                          <select
+                            disabled={!isAdmin || busy}
+                            value={draft.tier}
+                            onChange={(e) =>
+                              setPrizeDrafts({
+                                ...prizeDrafts,
+                                [p.id]: { ...draft, tier: e.target.value as Prize['tier'] },
+                              })
+                            }
+                            className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-sky-400/30 text-white"
+                          >
+                            <option value="SPECIAL">Đặc Biệt</option>
+                            <option value="FIRST">Giải Nhất</option>
+                            <option value="SECOND">Giải Nhì</option>
+                            <option value="THIRD">Giải Ba</option>
+                            <option value="CONSOLATION">Khuyến Khích</option>
+                          </select>
+                        </div>
+                        <div className="md:col-span-2">
+                          <label className="block text-[11px] text-slate-400 mb-1">Số người trúng (Top)</label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={50}
+                            disabled={!isAdmin || busy}
+                            value={draft.quantity}
+                            onChange={(e) =>
+                              setPrizeDrafts({
+                                ...prizeDrafts,
+                                [p.id]: { ...draft, quantity: Number(e.target.value) },
+                              })
+                            }
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-sky-400/30 text-amber-300 font-bold font-mono-num"
+                          />
+                        </div>
+                        <div className="md:col-span-1">
+                          <label className="block text-[11px] text-slate-400 mb-1">Vòng #</label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={20}
+                            disabled={!isAdmin || busy}
+                            value={draft.drawOrder}
+                            onChange={(e) =>
+                              setPrizeDrafts({
+                                ...prizeDrafts,
+                                [p.id]: { ...draft, drawOrder: Number(e.target.value) },
+                              })
+                            }
+                            className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-sky-400/30 text-white font-mono-num"
+                          />
+                        </div>
+                        <div className="md:col-span-1">
+                          <label className="block text-[11px] text-slate-400 mb-1">Số Laps</label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={10}
+                            disabled={!isAdmin || busy}
+                            value={draft.raceLaps ?? 1}
+                            onChange={(e) =>
+                              setPrizeDrafts({
+                                ...prizeDrafts,
+                                [p.id]: { ...draft, raceLaps: Number(e.target.value) },
+                              })
+                            }
+                            className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-sky-400/30 text-white font-mono-num"
+                          />
+                        </div>
+                        <div className="md:col-span-2 flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            disabled={!isAdmin || busy}
+                            onClick={() =>
+                              runAction(
+                                () => apiClient.updatePrize(p.id, draft).then(() => undefined),
+                                `Đã lưu cấu hình "${draft.name}".`
+                              )
+                            }
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-45 text-slate-950 font-bold cursor-pointer whitespace-nowrap"
+                          >
+                            <Save className="w-3.5 h-3.5" />
+                            <span>Lưu</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!isAdmin || busy || p.winnersCount > 0 || raceWinners.length > 0}
+                            onClick={() =>
+                              runAction(
+                                () => apiClient.deletePrize(p.id).then(() => undefined),
+                                'Đã xóa giải thưởng.'
+                              )
+                            }
+                            className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-950/60 disabled:opacity-30 cursor-pointer"
+                            title={
+                              p.winnersCount > 0 || raceWinners.length > 0
+                                ? 'Không thể xóa giải đã có người trúng'
+                                : 'Xóa giải'
+                            }
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-sky-400/15">
+                        <div className="flex flex-wrap items-center gap-3 text-slate-300">
+                          <span className="font-mono-num font-bold text-amber-300">
+                            Đã đua trao: {raceWinners.length} / {p.quantity}
+                          </span>
+                          <span className="text-slate-500">·</span>
+                          <span className="font-mono-num text-sky-300">
+                            Đã bốc thăm: {p.winnersCount} / {p.quantity}
+                          </span>
+                        </div>
+                        {raceWinners.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {raceWinners.map((w) => (
+                              <span
+                                key={w.id}
+                                className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 font-semibold"
+                              >
+                                #{w.rankInRound} {w.racerId} · {w.participantName}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
             </div>
           </div>
         )}
@@ -1065,7 +1446,64 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
           <div className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="font-display font-bold text-xl text-white">
-                Kết quả Trúng thưởng Chính thức ({data.lotteryResults.length})
+                Kết quả Trúng giải qua Đường đua 3D ({data.raceAwardedWinners?.length ?? 0})
+              </h2>
+              <button
+                type="button"
+                disabled={!isOperatorOrAdmin || busy || (data.raceAwardedWinners?.length ?? 0) === 0}
+                onClick={() =>
+                  runAction(
+                    () => apiClient.resetRacePrizeWinners().then(() => undefined),
+                    'Đã reset toàn bộ kết quả giải đua.'
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/50 disabled:opacity-40 text-rose-200 font-bold text-xs cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset giải đua</span>
+              </button>
+            </div>
+
+            <div className="rounded-2xl bg-[#0e1942] border border-sky-400/25 overflow-hidden">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#091234] text-sky-300">
+                  <tr>
+                    <th className="p-3">Vòng / Giải</th>
+                    <th className="p-3">Hạng vòng</th>
+                    <th className="p-3">Số ID</th>
+                    <th className="p-3">Họ tên</th>
+                    <th className="p-3">Nhân vật</th>
+                    <th className="p-3">Thời gian về đích</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-sky-400/15">
+                  {!data.raceAwardedWinners || data.raceAwardedWinners.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="p-6 text-center text-slate-400">
+                        Chưa có kết quả trao giải qua đường đua 3D nào.
+                      </td>
+                    </tr>
+                  ) : (
+                    data.raceAwardedWinners.map((w) => (
+                      <tr key={w.id}>
+                        <td className="p-3 font-semibold text-amber-300">
+                          Vòng {w.roundOrder} · {w.prizeName}
+                        </td>
+                        <td className="p-3 font-mono-num font-bold text-emerald-300">#{w.rankInRound}</td>
+                        <td className="p-3 font-mono-num font-bold text-white">{w.racerId}</td>
+                        <td className="p-3 font-semibold text-white">{w.participantName}</td>
+                        <td className="p-3 text-sky-200">{w.displayName}</td>
+                        <td className="p-3 font-mono-num text-slate-300">{formatClock(w.finishTimeMs)}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+              <h2 className="font-display font-bold text-xl text-white">
+                Kết quả Bốc thăm May mắn ({data.lotteryResults.length})
               </h2>
               <button
                 type="button"
